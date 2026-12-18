@@ -57,6 +57,8 @@ namespace libomtnet
         private OMTSenderInfo senderInfo = null;
         private IPEndPoint endPoint = null;
         private OMTStatistics statistics = new OMTStatistics();
+        private static long nextDiagnosticId;
+        private readonly long diagnosticId = Interlocked.Increment(ref nextDiagnosticId);
 
         public delegate void ChangedEventHandler(object sender, OMTEventArgs e);
         public event ChangedEventHandler Changed;
@@ -254,6 +256,20 @@ namespace libomtnet
                 return metadatas.Count;
             }
         } }
+
+        internal OMTConnectionStats GetConnectionStats()
+        {
+            // Read the cumulative drops without resetting the interval counters in GetStatistics.
+            lock (sendSync)
+            {
+                return new OMTConnectionStats
+                {
+                    Id = diagnosticId,
+                    FramesDropped = statistics.FramesDropped,
+                    Preview = Preview ? 1 : 0
+                };
+            }
+        }
 
         public OMTStatistics GetStatistics() {
             OMTStatistics s = statistics;

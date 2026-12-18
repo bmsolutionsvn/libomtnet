@@ -36,6 +36,15 @@ using System.Xml;
 
 namespace libomtnet
 {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct OMTConnectionStats
+    {
+        public long Id;
+        public long FramesDropped;
+        public int Preview;
+        public int Reserved;
+    }
+
     public class OMTSend : OMTSendReceiveBase
     {
         private readonly OMTAddress address;
@@ -56,10 +65,8 @@ namespace libomtnet
         private string senderInfoXml = null;
         private List<string> connectionMetadata = new List<string>();
 
-        //OMT-HX: an HX source may also send a smaller stream for preview receivers, its frames flagged Preview.
-        //While it does, its full stream skips them; otherwise they get the full stream, as before.
-        private long lastHxPreview = long.MinValue / 2;
-        private const long HX_PREVIEW_HOLD = 10000000; //1 second, in DateTime ticks
+        // OMT-HX: preview receivers get the full stream whenever the preview encoder is off.
+        public bool PreviewRunning { get; set; }
 
         private OMTClock videoClock;
         private OMTClock audioClock;
@@ -128,6 +135,22 @@ namespace libomtnet
             this.address = new OMTAddress(name, ip.Port);
             this.address.AddAddress(IPAddress.Loopback);
             this.discovery.RegisterAddress(address);        }
+
+        // Return the total even if the caller's buffer is too small, so it can resize and retry.
+        public unsafe int GetVideoConnections(IntPtr rows, int max)
+        {
+            OMTChannel[] current = channels;
+            if (current == null) return 0;
+            OMTConnectionStats* output = (OMTConnectionStats*)rows;
+            int count = 0;
+            foreach (OMTChannel channel in current)
+            {
+                if (!channel.Connected || !channel.IsVideo()) continue;
+                if (output != null && count < max) output[count] = channel.GetConnectionStats();
+                count++;
+            }
+            return count;
+        }
 
         public override OMTStatistics GetVideoStatistics()
         {
@@ -521,13 +544,11 @@ namespace libomtnet
                 OMTVideoHeader h = frame.GetVideoHeader();
                 if (h.Codec == (int)OMTCodec.HEVC || h.Codec == (int)OMTCodec.H264)
                 {
-                    long now = DateTime.UtcNow.Ticks;
                     if ((h.Flags & (int)OMTVideoFlags.Preview) != 0)
                     {
                         hx = 2;
-                        lastHxPreview = now;
                     }
-                    else if (now - lastHxPreview < HX_PREVIEW_HOLD)
+                    else if (PreviewRunning)
                     {
                         hx = 1;
                     }
